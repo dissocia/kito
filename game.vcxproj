@@ -63,7 +63,7 @@
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
       <OmitFramePointers>true</OmitFramePointers>
-      <AdditionalIncludeDirectories>$(SolutionDir)config;$(SolutionDir)src\client\include;$(SolutionDir)deps\fmod-4.02\include;$(SolutionDir)deps\zlib\include;$(SolutionDir)deps\zziplib\include;$(SolutionDir)deps\PagedGeometry\include\PagedGeometry;$(SolutionDir)deps\Ogre\include\OGRE;$(SolutionDir)deps\Ogre\include\OIS;$(SolutionDir)deps\RakNet\include;$(SolutionDir)deps\ogre-paged-1.1.4\build\include;$(SolutionDir)deps\mbedtls\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)common\include;$(SolutionDir)src\client\include;$(SolutionDir)deps\fmod-4.02\include;$(SolutionDir)deps\zlib\include;$(SolutionDir)deps\zziplib\include;$(SolutionDir)deps\PagedGeometry\include\PagedGeometry;$(SolutionDir)deps\Ogre\include\OGRE;$(SolutionDir)deps\Ogre\include\OIS;$(SolutionDir)deps\RakNet\include;$(SolutionDir)deps\ogre-paged-1.1.4\build\include;$(SolutionDir)deps\mbedtls\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <StringPooling>true</StringPooling>
       <MinimalRebuild>true</MinimalRebuild>
@@ -135,7 +135,7 @@ copy "$(SolutionDir)static\client\*.cfg" "$(SolutionDir)build\client\"
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
       <OmitFramePointers>true</OmitFramePointers>
-      <AdditionalIncludeDirectories>$(SolutionDir)config;$(SolutionDir)src\client\include;$(SolutionDir)deps\fmod-4.02\include;$(SolutionDir)deps\zziplib-0.13.57;$(SolutionDir)deps\ogre-paged-1.1.4\include;$(SolutionDir)deps\OgreSDK_vs12_v1-7-4\include\OGRE;$(SolutionDir)deps\OgreSDK_vs12_v1-7-4\include\OIS;$(SolutionDir)deps\OgreSDK_vs12_v1-7-4\boost_1_57;$(SolutionDir)deps\RakNet-3.25\Source;$(SolutionDir)deps\ogre-paged-1.1.4\build\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)common\include;$(SolutionDir)src\client\include;$(SolutionDir)deps\fmod-4.02\include;$(SolutionDir)deps\zziplib-0.13.57;$(SolutionDir)deps\ogre-paged-1.1.4\include;$(SolutionDir)deps\OgreSDK_vs12_v1-7-4\include\OGRE;$(SolutionDir)deps\OgreSDK_vs12_v1-7-4\include\OIS;$(SolutionDir)deps\OgreSDK_vs12_v1-7-4\boost_1_57;$(SolutionDir)deps\RakNet-3.25\Source;$(SolutionDir)deps\ogre-paged-1.1.4\build\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <StringPooling>true</StringPooling>
       <MinimalRebuild>true</MinimalRebuild>
@@ -243,7 +243,7 @@ copy "$(SolutionDir)static\client\*.cfg" "$(SolutionDir)build\client\"</Command>
     <ClCompile Include="src\client\src\SoundManager.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="config\GameConfig.h" />
+    <ClInclude Include="common\include\GameConfig.h" />
     <ClInclude Include="src\client\include\DebugTrace.h" />
     <ClInclude Include="src\client\include\HeightFunction.h" />
     <ClInclude Include="src\client\include\MagixAnimated.h" />

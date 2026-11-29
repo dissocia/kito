@@ -119,7 +119,6 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="config\GameConfig.h" />
     <ClInclude Include="src\client\res\Resource.h" />
     <ClInclude Include="src\client\include\MagixApplication.h">
       <Filter>include</Filter>
@@ -238,6 +237,7 @@
     <ClInclude Include="src\client\include\DebugTrace.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="common\include\GameConfig.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="src\client\res\ogremagix.rc" />
