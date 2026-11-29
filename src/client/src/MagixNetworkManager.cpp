@@ -6,6 +6,16 @@
 
 RakNet::StringCompressor* stringCompressor = new RakNet::StringCompressor();
 
+void MagixNetworkManager::sendEncryptedMsg(const BitStream* bs, PacketPriority priority,
+	PacketReliability reliability, char orderingChannel,
+	const SystemAddress& addr, bool broadcast, uint32_t forceReceiptNumber)
+{
+	// Encrypt the data and send it
+	BitStream out;
+	EncryptBitStream(session, *bs, out);
+	mPeer->Send(&out, priority, reliability, orderingChannel, addr, broadcast,
+		forceReceiptNumber);
+}
 MagixNetworkManager::MagixNetworkManager()
 {
 	mDef = 0;
@@ -186,17 +196,28 @@ void MagixNetworkManager::update(const FrameEvent evt)
 	bool tCont = true;
 	while (packet && tCont)
 	{
+		// Decrypt encrypted packets before processing them further and
+		// ignore unencrypted user packets
+		MessageID msgId = getPacketIdentifier(packet);
+
+		if (msgId == ID_CRYPTO_ENCRYPTED_MSG)
+		{
+			if (!DecryptPacket(session, packet))
+			{
+				std::cerr << "Failed to decrypt packet!" << std::endl;
+			}
+		}
+
+		// Process packet
 		switch (getPacketIdentifier(packet))
 		{
 		case ID_CONNECTION_REQUEST_ACCEPTED:
 			// Start handshake
-			std::cout << "Sending handshake packet..." << std::endl;
 			SendClientHello(mPeer, packet->systemAddress, session);
 			break;
 
 		case ID_CRYPTO_SERVER_HELLO:
 			// Complete handshake
-			std::cout << "Processing handshake packet..." << std::endl;
 			HandleServerHello(packet, session);
 
 			// We're now connected
@@ -487,7 +508,7 @@ void MagixNetworkManager::sendPlayerTokenRequest()
 	stringCompressor->EncodeString(mUnitManager->getPlayer()->getUser().c_str(), 16, &tBitStream);
 	tBitStream.Write((unsigned short)mCharScreenManager->getCharID());
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processChat(Packet *p)
 {
@@ -562,7 +583,7 @@ void MagixNetworkManager::sendChat(const String &caption, const unsigned char &t
 	tBitStream.Write(type);
 	tBitStream.Write(autoLipSync);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendPartyChat(const OwnerToken &target, const String &caption, const unsigned char &type, bool autoLipSync)
 {
@@ -581,7 +602,7 @@ void MagixNetworkManager::sendPartyChat(const OwnerToken &target, const String &
 	tBitStream.Write(type);
 	tBitStream.Write(autoLipSync);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processNewPlayer(Packet *p)
 {
@@ -719,7 +740,7 @@ void MagixNetworkManager::sendNewPlayer(const OwnerToken &target)
 	if (mDef->isAdmin)stringCompressor->EncodeString(StringConverter::toString(mDef->adminAuraColour).c_str(), 16, &tBitStream);
 	//if(mDef->isMod)tBitStream.Write(mDef->isModOn);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processPosition(Packet *p)
 {
@@ -759,7 +780,7 @@ void MagixNetworkManager::sendPosition(const OwnerToken &target)
 	tBitStream.Write(tOwnGroundHeight);
 	if (tOwnGroundHeight)tBitStream.Write(mUnitManager->getPlayer()->getGroundHeight());
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processMovePosition(Packet *p)
 {
@@ -806,7 +827,7 @@ void MagixNetworkManager::sendMovePosition()
 	tBitStream.Write(tOwnGroundHeight);
 	if (tOwnGroundHeight)tBitStream.Write(tHeight);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE_SEQUENCED, 5, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE_SEQUENCED, 5, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processLookQuaternion(Packet *p)
 {
@@ -850,7 +871,7 @@ void MagixNetworkManager::sendLookQuaternion(const OwnerToken &target)
 	tBitStream.Write(tFreeLook);
 	if (tFreeLook)tBitStream.Write(tDir);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE_SEQUENCED, 5, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE_SEQUENCED, 5, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processFaceDirection(Packet *p)
 {
@@ -886,7 +907,7 @@ void MagixNetworkManager::sendFaceDirection(const OwnerToken &target)
 	tBitStream.Write(target);
 	tBitStream.Write(tYaw);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE_SEQUENCED, 5, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE_SEQUENCED, 5, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processActionFlags(Packet *p)
 {
@@ -1127,7 +1148,7 @@ void MagixNetworkManager::sendActionFlags(const OwnerToken &target)
 		for (int i = 0; i<(int)tData.size(); i++)tBitStream.Write((bool)tData[i]);
 	}
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE_SEQUENCED, 5, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE_SEQUENCED, 5, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processEmote(Packet *p)
 {
@@ -1154,7 +1175,7 @@ void MagixNetworkManager::sendEmote(const String &emote)
 	tBitStream.Write(OwnerToken(TOKEN_NULL));
 	stringCompressor->EncodeString(emote.c_str(), 32, &tBitStream);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processAndSendNewPlayerUpdate(Packet *p)
 {
@@ -1268,7 +1289,7 @@ void MagixNetworkManager::processAndSendMapInfo(Packet *p)
 	tBitStream.Write(float(mSkyManager->getDayTime()));
 	tBitStream.Write(float(mSkyManager->getWeatherTime()));
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);*/
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);*/
 
 	sendAllItems(tToken);
 }
@@ -1297,7 +1318,7 @@ void MagixNetworkManager::sendAttack(const String &attack)
 	tBitStream.Write(OwnerToken(TOKEN_NULL));
 	stringCompressor->EncodeString(attack.c_str(), 32, &tBitStream);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processMapChange(Packet *p)
 {
@@ -1327,7 +1348,7 @@ void MagixNetworkManager::sendMapChange(const String &mapName, const unsigned ch
 	stringCompressor->EncodeString(mapName.c_str(), 32, &tBitStream);
 	tBitStream.Write(dimension);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 /*void processValidateName(Packet *p)
 {
@@ -1397,7 +1418,7 @@ void MagixNetworkManager::sendValidateName()
 	//tBitStream.Write((unsigned short)mCharScreenManager->getCharID());
 	tBitStream.Write(mGameStateManager->getDimension());
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processPlayerData(Packet *p)
 {
@@ -1468,7 +1489,7 @@ void MagixNetworkManager::processBio(Packet *p)
 		tSendStream.Write(false);
 		stringCompressor->EncodeString(mDef->loadBio().c_str(), 512, &tSendStream);
 
-		mPeer->Send(&tSendStream, LOW_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+		sendEncryptedMsg(&tSendStream, LOW_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 	}
 	else
 	{
@@ -1488,7 +1509,7 @@ void MagixNetworkManager::sendBioRequest(const String &name)
 	tBitStream.Write(true);
 	stringCompressor->EncodeString(name.c_str(), 32, &tBitStream);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 const String MagixNetworkManager::popTargetBioUpdated()
 {
@@ -1507,7 +1528,7 @@ void MagixNetworkManager::sendCreateAccount(const String &arg1, const String &ar
 	stringCompressor->EncodeString(arg4.c_str(), 128, &tBitStream);
 	stringCompressor->EncodeString(arg5.c_str(), 128, &tBitStream);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processCreateAccount(Packet *p)
 {
@@ -1529,7 +1550,7 @@ void MagixNetworkManager::sendEditAccount(const String &arg1, const String &arg2
 	stringCompressor->EncodeString(arg2.c_str(), 16, &tBitStream);
 	stringCompressor->EncodeString(arg3.c_str(), 16, &tBitStream);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE_SEQUENCED, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE_SEQUENCED, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processEditAccount(Packet *p)
 {
@@ -1550,7 +1571,7 @@ void MagixNetworkManager::sendLogon(const String &arg1, const String &arg2)
 	stringCompressor->EncodeString(arg1.c_str(), 16, &tBitStream);
 	stringCompressor->EncodeString(arg2.c_str(), 16, &tBitStream);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processLogon(Packet *p)
 {
@@ -1678,7 +1699,7 @@ void MagixNetworkManager::sendLoadChar(const String &username, const short &char
 	stringCompressor->EncodeString(username.c_str(), 16, &tBitStream);
 	tBitStream.Write(charID);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE_SEQUENCED, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE_SEQUENCED, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processCreateChar(Packet *p)
 {
@@ -1700,7 +1721,7 @@ void MagixNetworkManager::sendCreateChar(const String &username, const String &n
 	stringCompressor->EncodeString(name.c_str(), 32, &tBitStream);
 	stringCompressor->EncodeString(data.c_str(), 512, &tBitStream);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendDeleteChar(const String &username, const short &charID)
 {
@@ -1710,7 +1731,7 @@ void MagixNetworkManager::sendDeleteChar(const String &username, const short &ch
 	stringCompressor->EncodeString(username.c_str(), 16, &tBitStream);
 	tBitStream.Write(charID);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processEditChar(Packet *p)
 {
@@ -1732,7 +1753,7 @@ void MagixNetworkManager::sendEditChar(const String &username, const short &char
 	tBitStream.Write(charID);
 	stringCompressor->EncodeString(data.c_str(), 512, &tBitStream);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 bool MagixNetworkManager::processKick(Packet *p)
 {
@@ -1774,7 +1795,7 @@ void MagixNetworkManager::sendKick(const String &name, bool isBan, const unsigne
 		tBitStream.Write(numDays);
 	}
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processItemDrop(Packet *p)
 {
@@ -1817,7 +1838,7 @@ void MagixNetworkManager::sendItemDrop(const String &meshName, const Real &x, co
 	tBitStream.Write(x);
 	tBitStream.Write(z);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 2, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 2, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendAllItems(const OwnerToken &token)
 {
@@ -1835,7 +1856,7 @@ void MagixNetworkManager::sendAllItems(const OwnerToken &token)
 		tBitStream.Write(tPos.x);
 		tBitStream.Write(tPos.z);
 
-		mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 2, UNASSIGNED_SYSTEM_ADDRESS, true);
+		sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 2, UNASSIGNED_SYSTEM_ADDRESS, true);
 	}
 }
 void MagixNetworkManager::processItemPickup(Packet *p)
@@ -1872,7 +1893,7 @@ void MagixNetworkManager::sendItemPickup(const unsigned short &iID)
 	tBitStream.Write(MessageID(ID_ITEMPICKUP));
 	tBitStream.Write(iID);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 2, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 2, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processItemEquip(Packet *p)
 {
@@ -1903,7 +1924,7 @@ void MagixNetworkManager::sendItemEquip(const String &meshName, const unsigned s
 	tBitStream.Write(slotID);
 	tBitStream.Write(dontTellMainServer);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processItemUnequip(Packet *p)
 {
@@ -1929,7 +1950,7 @@ void MagixNetworkManager::sendItemUnequip(const unsigned short &slotID)
 	tBitStream.Write(OwnerToken(TOKEN_NULL));
 	tBitStream.Write(slotID);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 2, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 2, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendImReady()
 {
@@ -1937,7 +1958,7 @@ void MagixNetworkManager::sendImReady()
 
 	tBitStream.Write(MessageID(ID_IMREADY));
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processGodSpeak(Packet *p)
 {
@@ -1960,7 +1981,7 @@ void MagixNetworkManager::sendGodSpeak(const String &caption)
 	tBitStream.Write(MessageID(ID_GODSPEAK));
 	stringCompressor->EncodeString(tCaption.c_str(), 512, &tBitStream);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 bool MagixNetworkManager::processForceLogout(Packet *p)
 {
@@ -2011,7 +2032,7 @@ void MagixNetworkManager::sendEvent(const unsigned char &type)
 	tBitStream.Write(MessageID(ID_EVENT));
 	tBitStream.Write(type);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendMassBlock(const OwnerToken &target)
 {
@@ -2021,7 +2042,7 @@ void MagixNetworkManager::sendMassBlock(const OwnerToken &target)
 	tBitStream.Write(unsigned char(EVENT_MASSBLOCK));
 	tBitStream.Write(target);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processInfo(Packet *p)
 {
@@ -2157,7 +2178,7 @@ void MagixNetworkManager::sendInfo(const unsigned char &type, const OwnerToken &
 	tBitStream.Write(type);
 	tBitStream.Write(target);
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendPartyAccepted(const OwnerToken &target)
 {
@@ -2177,7 +2198,7 @@ void MagixNetworkManager::sendPartyAccepted(const OwnerToken &target)
 	tBitStream.Write(OwnerToken(mUnitManager->getPlayer()->getIndex()));
 	stringCompressor->EncodeString(mUnitManager->getPlayer()->getUser().c_str(), 16, &tBitStream);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendPartyJoined(const OwnerToken &target, bool requestPartyList)
 {
@@ -2189,7 +2210,7 @@ void MagixNetworkManager::sendPartyJoined(const OwnerToken &target, bool request
 	stringCompressor->EncodeString(mUnitManager->getPlayer()->getUser().c_str(), 16, &tBitStream);
 	tBitStream.Write(requestPartyList);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 1, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendPartyLeave()
 {
@@ -2250,7 +2271,7 @@ void MagixNetworkManager::sendAcknowledge(const unsigned char &type, const unsig
 	tBitStream.Write(type);
 	tBitStream.Write(iID);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 /*void sendSkillInitialize()
 {
@@ -2266,7 +2287,7 @@ stringCompressor->EncodeString(tSkill[i].name.c_str(),32,&tBitStream);
 tBitStream.Write((unsigned char)tSkill[i].stock);
 }
 
-mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }*/
 void MagixNetworkManager::sendSkillUpdate(const String &type, const unsigned char &stock)
 {
@@ -2277,7 +2298,7 @@ void MagixNetworkManager::sendSkillUpdate(const String &type, const unsigned cha
 	stringCompressor->EncodeString(type.c_str(), 32, &tBitStream);
 	tBitStream.Write(stock);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendHPUpdate(bool sendMaxHP)
 {
@@ -2290,7 +2311,7 @@ void MagixNetworkManager::sendHPUpdate(bool sendMaxHP)
 		tBitStream.Write(true);
 		tBitStream.Write((unsigned short)mUnitManager->getPlayer()->getMaxHP());
 	}
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendPetUpdate()
 {
@@ -2299,7 +2320,7 @@ void MagixNetworkManager::sendPetUpdate()
 	tBitStream.Write(MessageID(ID_UPDATEPET));
 	stringCompressor->EncodeString(mUnitManager->getPlayer()->getPet().c_str(), 32, &tBitStream);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterCreate(const String &type, const Vector3 &position, bool isPet)
 {
@@ -2319,7 +2340,7 @@ void MagixNetworkManager::sendCritterCreate(const String &type, const Vector3 &p
 	//tBitStream.Write(mGameStateManager->getDimension());
 	if (isPet)tBitStream.Write(isPet);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterCreate(const unsigned char &typeID, const Vector3 &position)
 {
@@ -2338,7 +2359,7 @@ void MagixNetworkManager::sendCritterCreate(const unsigned char &typeID, const V
 	//stringCompressor->EncodeString(mWorld->getWorldName().c_str(),32,&tBitStream);
 	//tBitStream.Write(mGameStateManager->getDimension());
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::disownCritters(const OwnerToken &target)
 {
@@ -2378,7 +2399,7 @@ void MagixNetworkManager::sendCritterTakeover(const unsigned short &iID, const O
 	tBitStream.Write(fastestFirst);
 	if (token != TOKEN_NULL)tBitStream.Write((OwnerToken)mUnitManager->getPlayer()->getIndex());
 
-	mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processCritterOwnage(Packet *p)
 {
@@ -2502,7 +2523,7 @@ void MagixNetworkManager::sendCritterHit(const unsigned short &iID, const Real &
 	tBitStream.Write(tNoForce);
 	if (!tNoForce)tBitStream.Write(force);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterDecision(const unsigned short &iID, const Vector3 &target)
 {
@@ -2515,7 +2536,7 @@ void MagixNetworkManager::sendCritterDecision(const unsigned short &iID, const V
 	tBitStream.Write(false);
 	tBitStream.Write(target);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterAttackDecision(const unsigned short &iID, const unsigned short &targetID, const unsigned char &attackID, bool targetIsCritter)
 {
@@ -2531,7 +2552,7 @@ void MagixNetworkManager::sendCritterAttackDecision(const unsigned short &iID, c
 	else tBitStream.Write((OwnerToken)targetID);
 	tBitStream.Write(attackID);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterKilled(const unsigned short &iID, const short &killer)
 {
@@ -2545,7 +2566,7 @@ void MagixNetworkManager::sendCritterKilled(const unsigned short &iID, const sho
 	const OwnerToken tToken = killer == -1 ? TOKEN_NULL : (killer == 0 ? mUnitManager->getPlayer()->getIndex() : killer);
 	tBitStream.Write(tToken);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterTamed(const unsigned short &iID)
 {
@@ -2559,7 +2580,7 @@ void MagixNetworkManager::sendCritterTamed(const unsigned short &iID)
 	tBitStream.Write(true);
 	tBitStream.Write((OwnerToken)mUnitManager->getPlayer()->getIndex());
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterShrink(const unsigned short &iID, bool flag, bool isEvolve)
 {
@@ -2575,7 +2596,7 @@ void MagixNetworkManager::sendCritterShrink(const unsigned short &iID, bool flag
 	tBitStream.Write(flag);
 	if (flag && isEvolve)tBitStream.Write(true);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 /*void sendCritterDisown(const unsigned short &iID)
 {
@@ -2589,7 +2610,7 @@ tBitStream.Write(false);
 tBitStream.Write(false);
 tBitStream.Write(true);
 
-mPeer->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }*/
 void MagixNetworkManager::processCritterInfo(Packet *p)
 {
@@ -2783,7 +2804,7 @@ void MagixNetworkManager::sendCritterUpdate(const OwnerToken &target, const unsi
 	tBitStream.Write(hpRatio);
 	if (token != TOKEN_NULL)tBitStream.Write(token);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterUpdate(const OwnerToken &target, const unsigned short &iID, const String &type, const Vector3 &position, const Real &hpRatio, bool isPet, const OwnerToken &token)
 {
@@ -2800,7 +2821,7 @@ void MagixNetworkManager::sendCritterUpdate(const OwnerToken &target, const unsi
 	tBitStream.Write(isPet);
 	if (token != TOKEN_NULL)tBitStream.Write(token);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterUpdateRequest(const OwnerToken &target, const unsigned short &iID)
 {
@@ -2812,7 +2833,7 @@ void MagixNetworkManager::sendCritterUpdateRequest(const OwnerToken &target, con
 	tBitStream.Write(false);
 	tBitStream.Write(true);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendCritterShrinkTargeted(const OwnerToken &target, const unsigned short &iID, bool isEvolve)
 {
@@ -2826,7 +2847,7 @@ void MagixNetworkManager::sendCritterShrinkTargeted(const OwnerToken &target, co
 	tBitStream.Write(true);
 	if (isEvolve)tBitStream.Write(true);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 4, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processCritterTargetedInfo(Packet *p)
 {
@@ -2931,7 +2952,7 @@ void MagixNetworkManager::sendPlayerUpdate(const OwnerToken &target)
 	tBitStream.Write(tWounded);
 	if (!tWounded)tBitStream.Write((unsigned short)mUnitManager->getPlayer()->getHP());
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendPlayerHit(const OwnerToken &unitID, const Real &damage, const Vector3 &force)
 {
@@ -2947,7 +2968,7 @@ void MagixNetworkManager::sendPlayerHit(const OwnerToken &unitID, const Real &da
 	tBitStream.Write(tNoForce);
 	if (!tNoForce)tBitStream.Write(force);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendPlayerWounded()
 {
@@ -2959,7 +2980,7 @@ void MagixNetworkManager::sendPlayerWounded()
 	tBitStream.Write(false);
 	tBitStream.Write(true);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendPlayerUnwounded()
 {
@@ -2972,7 +2993,7 @@ void MagixNetworkManager::sendPlayerUnwounded()
 	tBitStream.Write(false);
 	tBitStream.Write(true);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processPlayerInfo(Packet *p)
 {
@@ -3061,7 +3082,7 @@ void MagixNetworkManager::sendItemStash(const unsigned short &slot)
 	tBitStream.Write(true);
 	tBitStream.Write(slot);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 6, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 6, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendItemUnstash(const unsigned short &line, const unsigned short &slot)
 {
@@ -3072,7 +3093,7 @@ void MagixNetworkManager::sendItemUnstash(const unsigned short &line, const unsi
 	tBitStream.Write(line);
 	tBitStream.Write(slot);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 6, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 6, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processItemStash(Packet *p)
 {
@@ -3164,7 +3185,7 @@ void MagixNetworkManager::sendFindPlayer(const String &name)
 	tBitStream.Write(false);
 	stringCompressor->EncodeString(name.c_str(), 16, &tBitStream);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::sendFindToken(const OwnerToken &token)
 {
@@ -3174,7 +3195,7 @@ void MagixNetworkManager::sendFindToken(const OwnerToken &token)
 	tBitStream.Write(true);
 	tBitStream.Write(token);
 
-	mPeer->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 void MagixNetworkManager::processServerList(Packet *p)
 {
@@ -3245,5 +3266,5 @@ void MagixNetworkManager::sendViolation(const String &info)
 	tBitStream.Write(MessageID(ID_VIOLATION));
 	stringCompressor->EncodeString(info.c_str(), 32, &tBitStream);
 
-	mPeer->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, UNASSIGNED_SYSTEM_ADDRESS, true);
 }

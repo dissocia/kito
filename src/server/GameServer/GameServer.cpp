@@ -55,6 +55,16 @@ string intToString(int number)
 }
 
 
+void ServerManager::sendEncryptedMsg(const BitStream* bs, PacketPriority priority,
+	PacketReliability reliability, char orderingChannel,
+	const SystemAddress& addr, bool broadcast, uint32_t forceReceiptNumber)
+{
+	// Encrypt the data and send it
+	BitStream out;
+	EncryptBitStream(sessions[addr], *bs, out);
+	server->Send(&out, priority, reliability, orderingChannel, addr, broadcast,
+		forceReceiptNumber);
+}
 ServerManager::ServerManager()
 {
 	server = new RakNet::RakPeer();
@@ -96,6 +106,15 @@ ServerManager::ServerManager()
 		broadcastAdd = MAIN_SERVER_IP;
 		mainServerInitAdd = "127.0.0.1";//MAIN_SERVER_IP;
 	//}
+
+	// Initialize encryption
+	int res = psa_crypto_init();
+
+	if (res)
+	{
+		std::cout << "Failed to initialize cryptography." << std::endl;
+		throw exception();
+	}
 }
 ServerManager::~ServerManager()
 {
@@ -190,9 +209,22 @@ void ServerManager::runLoop()
 			}*/
 
 			// We got a packet, get the identifier with our handy function
-			const unsigned char packetIdentifier = GetPacketIdentifier(p);
-			//printf("Packet: %u\n", packetIdentifier);
+			unsigned char packetIdentifier = GetPacketIdentifier(p);
+			//cout << "Packet: " << packetIdentifier << endl;
 
+			// Decrypt encrypted packets before processing them further and
+			// ignore unencrypted user packets
+			if (packetIdentifier == ID_CRYPTO_ENCRYPTED_MSG)
+			{
+				if (DecryptPacket(sessions[p->systemAddress], p))
+				{
+					packetIdentifier = GetPacketIdentifier(p);
+				}
+				else
+				{
+					std::cerr << "Failed to decrypt packet!" << std::endl;
+				}
+			}
 
 			PacketPriority tPacketPriority = NUMBER_OF_PRIORITIES;
 			PacketReliability tPacketReliability = NUMBER_OF_RELIABILITIES;
@@ -201,30 +233,46 @@ void ServerManager::runLoop()
 			switch (packetIdentifier)
 			{
 				case ID_CONNECTION_REQUEST_ACCEPTED:
-					{
-						RakNet::BitStream tBitStream;
-						tBitStream.Write(MessageID(ID_IMASERVER));
-						StringCompressor::Instance()->EncodeString(broadcastAdd.c_str(), 64, &tBitStream);
-						server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, p->systemAddress, false);
-
-						if(!hasBegun)
-						{
-							mainServerAdd = p->systemAddress;
-							begin();
-						}
-						else
-						{
-							if(!requestedPlayerData)
-							{
-								requestedPlayerData = true;
-								RakNet::BitStream tBitStream2;
-								tBitStream2.Write(MessageID(ID_REQUESTPLAYERDATA));
-								server->Send(&tBitStream2, HIGH_PRIORITY, RELIABLE, 0, p->systemAddress, false);
-							}
-							registerServer(p);
-						}
-					}
+					// Start handshake
+					sessions[p->systemAddress] = CryptoSession();
+					SendClientHello(server, p->systemAddress, sessions[p->systemAddress]);
 					break;
+
+				case ID_CRYPTO_SERVER_HELLO:
+				{
+					// Complete handshake
+					HandleServerHello(p, sessions[p->systemAddress]);
+
+					// Register with login server
+					RakNet::BitStream tBitStream;
+					tBitStream.Write(MessageID(ID_IMASERVER));
+					StringCompressor::Instance()->EncodeString(
+						broadcastAdd.c_str(), 64, &tBitStream);
+					sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0,
+						p->systemAddress, false);
+
+					if (!hasBegun)
+					{
+						mainServerAdd = p->systemAddress;
+						begin();
+					}
+					else
+					{
+						if (!requestedPlayerData)
+						{
+							requestedPlayerData = true;
+							RakNet::BitStream tBitStream2;
+							tBitStream2.Write(MessageID(ID_REQUESTPLAYERDATA));
+							sendEncryptedMsg(&tBitStream2, HIGH_PRIORITY, RELIABLE, 0,
+								p->systemAddress, false);
+						}
+
+						registerServer(p);
+					}
+
+					cout << "ID_CRYPTO_SERVER_HELLO from " << p->systemAddress.ToString() << endl;
+					break;
+				}
 				case ID_IMASERVER:
 					registerServer(p);
 					break;
@@ -243,7 +291,7 @@ void ServerManager::runLoop()
 								StringCompressor::Instance()->EncodeString(clientMap[i].c_str(), 32, &tBitStream);
 								tBitStream.Write(clientDimension[i]);
 
-								server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, p->systemAddress, false);
+								sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, p->systemAddress, false);
 							}
 						}
 					}
@@ -292,44 +340,79 @@ void ServerManager::runLoop()
 					tCont = false;
 					break;
 				case ID_NEW_INCOMING_CONNECTION:
+					if (!hideText)
 					{
-						if(!hideText)printf("ID_NEW_INCOMING_CONNECTION from %s\n", p->systemAddress.ToString());
+						cout << "ID_NEW_INCOMING_CONNECTION from " <<
+							p->systemAddress.ToString() << endl;
 					}
+
+					// Start handshake
+					sessions[p->systemAddress] = CryptoSession();
 					break;
 
-				case ID_DISCONNECTION_NOTIFICATION:
-					{
-						if(!hideText)printf("ID_DISCONNECTION_NOTIFICATION from %s\n", p->systemAddress.ToString());
-						//Disconnected from main server
-						if(p->systemAddress==mainServerAdd)
-						{
-							if(!hideText)puts("Disconnected from main server.");
-							shutdown();
-							initialize(5000);
-							tCont = false;
-							break;
-						}
-						if(unregisterServer(p))break;
-						sendDisconnectProcedure(p,true);
-						logNumPlayers();
-					}
+				case ID_CRYPTO_CLIENT_HELLO:
+				{
+					cout << "ID_CRYPTO_CLIENT_HELLO from " << p->systemAddress.ToString() << endl;
+					HandleClientHello(server, p, sessions[p->systemAddress]);
 					break;
-				
-				case ID_CONNECTION_LOST:
+				}
+
+				case ID_DISCONNECTION_NOTIFICATION:
+					sessions.erase(p->systemAddress);
+
+					if (!hideText)
 					{
-						//Disconnected from main server
-						if(p->systemAddress==mainServerAdd)
-						{
-							if(!hideText)puts("Connection lost from main server.");
-							shutdown();
-							initialize(5000);
-							tCont = false;
-							break;
-						}
-						if(unregisterServer(p))break;
-						sendDisconnectProcedure(p,false);
-						logNumPlayers();
+						cout << "ID_DISCONNECTION_NOTIFICATION from " <<
+							p->systemAddress.ToString() << endl;
 					}
+
+					//Disconnected from main server
+					if (p->systemAddress == mainServerAdd)
+					{
+						if (!hideText)
+						{
+							cout << "Disconnected from main server." << endl;
+						}
+
+						shutdown();
+						initialize(5000);
+						tCont = false;
+						break;
+					}
+
+					if (unregisterServer(p))
+					{
+						break;
+					}
+
+					sendDisconnectProcedure(p, true);
+					logNumPlayers();
+					break;
+
+				case ID_CONNECTION_LOST:
+					//Disconnected from main server
+					sessions.erase(p->systemAddress);
+
+					if (p->systemAddress == mainServerAdd)
+					{
+						if (!hideText)
+						{
+							cout << "Connection lost from main server." << endl;
+						}
+
+						shutdown();
+						initialize(5000);
+						tCont = false;
+						break;
+					}
+
+					if (unregisterServer(p))
+					{
+						break;
+					}
+
+					sendDisconnectProcedure(p, false);
+					logNumPlayers();
 					break;
 				case ID_TOKENCONNECTED:
 					//Forward to player
@@ -349,7 +432,7 @@ void ServerManager::runLoop()
 						tBitStream.Write(tToken);
 						tBitStream.Write(&tReceiveBit);
 
-						server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, tAdd, false);
+						sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, tAdd, false);
 					}
 					//Forward to server
 					else
@@ -363,7 +446,7 @@ void ServerManager::runLoop()
 						tBitStream.Write(p->systemAddress);
 						tBitStream.Write(&tReceiveBit);
 
-						server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+						sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 					}
 					break;
 				case ID_FORCELOGOUT:
@@ -486,7 +569,7 @@ void ServerManager::runLoop()
 						tBitStream.Write(tConnect);
 						if(tConnect)tBitStream.Write(tID);
 						tBitStream.Write(tAdd);
-						server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, true);
+						sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, true);
 					}
 					break;
 				case ID_MAINTENANCE:
@@ -495,7 +578,7 @@ void ServerManager::runLoop()
 						if(p->systemAddress!=mainServerAdd)break;
 						//Relay to players
 						RakNet::BitStream tBitStream(p->data, p->length, false);
-						server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, true);
+						sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, true);
 					}
 					break;
 				case ID_VIOLATION:
@@ -510,7 +593,7 @@ void ServerManager::runLoop()
 						tBitStream.Write((SystemAddress)p->systemAddress);
 						tBitStream.Write(&tReceiveBit);
 
-						server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+						sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 					}
 					break;
 
@@ -549,7 +632,7 @@ void ServerManager::runLoop()
 						tBitStream.Write(tToken);
 						if(tLowestPing.second!=UNASSIGNED_SYSTEM_ADDRESS)
 						{
-							server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, tLowestPing.second, false);
+							sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, tLowestPing.second, false);
 							if(showMapChange)printf("Requested a player to send %s data to player %i.\n",mapName.c_str(),tToken);
 						}
 						else sendNextServer(&tBitStream, HIGH_PRIORITY, RELIABLE, 1);
@@ -712,7 +795,7 @@ void ServerManager::runLoop()
 									StringCompressor::Instance()->EncodeString(clientName[i].c_str(), 16, &tBitStream);
 									StringCompressor::Instance()->EncodeString(clientMap[i].c_str(), 32, &tBitStream);
 
-									server->Send(&tBitStream, LOW_PRIORITY, RELIABLE, 0, p->systemAddress, false);
+									sendEncryptedMsg(&tBitStream, LOW_PRIORITY, RELIABLE, 0, p->systemAddress, false);
 								}
 							}
 							//Request item stash from Main Server
@@ -722,7 +805,7 @@ void ServerManager::runLoop()
 							tBitStream.Write(tToken);
 							tBitStream.Write(true);
 
-							server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+							sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 
 							//Proceed to allow new player to start game
 							sendNewPlayerProcedure(tToken,tMapName,tDimension);
@@ -798,7 +881,7 @@ void ServerManager::runLoop()
 							tBitStream.Write(tReadSenderToken?tSender:getOwnerToken(p));
 							tBitStream.Write(true);
 
-							server->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, clientAdd[tToken-1], false);
+							sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, clientAdd[tToken-1], false);
 						}
 						else
 						{
@@ -813,7 +896,7 @@ void ServerManager::runLoop()
 								tBitStream.Write(&tReceiveBit);
 
 								
-								server->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, clientAdd[tToken-1], false);
+								sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, clientAdd[tToken-1], false);
 							}
 						}
 					}
@@ -847,10 +930,10 @@ void ServerManager::runLoop()
 								tBitStream.Write(tIsBanned);
 								tBitStream.Write(tNumDays);
 
-								server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+								sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 							}
 
-							server->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, clientAdd[tToken-1], false);
+							sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, clientAdd[tToken-1], false);
 						}
 					}
 					break;
@@ -861,7 +944,7 @@ void ServerManager::runLoop()
 							sendMyPlayers(server,&tReceiveBit, MEDIUM_PRIORITY, RELIABLE, 0, p->systemAddress);
 						else
 						{
-							server->Send(&tReceiveBit, MEDIUM_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+							sendEncryptedMsg(&tReceiveBit, MEDIUM_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 							sendMyPlayers(server,&tReceiveBit, MEDIUM_PRIORITY, RELIABLE, 0, p->systemAddress);
 						}
 					}
@@ -910,7 +993,7 @@ void ServerManager::runLoop()
 								tBitStream.Write(MessageID(ID_ITEMDROP));
 								tBitStream.Write(&tReceiveBit);
 
-								server->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 2, clientAdd[tToken-1], false);
+								sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 2, clientAdd[tToken-1], false);
 							}
 							break;
 						}
@@ -1001,7 +1084,7 @@ void ServerManager::runLoop()
 							tBitStream2.Write(tID);
 							tBitStream2.Write(true);
 
-							server->Send(&tBitStream2, MEDIUM_PRIORITY, RELIABLE, 2, (tReadSenderToken?clientAdd[tSender-1]:p->systemAddress), false);
+							sendEncryptedMsg(&tBitStream2, MEDIUM_PRIORITY, RELIABLE, 2, (tReadSenderToken?clientAdd[tSender-1]:p->systemAddress), false);
 						}
 					}
 					break;
@@ -1090,7 +1173,7 @@ void ServerManager::runLoop()
 							if(tTarget<=MAX_CLIENTS && tTarget>0)
 							if(clientAdd[tTarget-1]!= UNASSIGNED_SYSTEM_ADDRESS)
 							if(clientIsMine[tTarget-1])
-							server->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, clientAdd[tTarget-1], false);
+							sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 0, clientAdd[tTarget-1], false);
 						}
 					}
 					break;
@@ -1235,7 +1318,7 @@ void ServerManager::runLoop()
 							tBitStream.Write(tSender);
 							tBitStream.Write(&tReceiveBit);
 
-							server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, clientAdd[tTarget-1], false);
+							sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 4, clientAdd[tTarget-1], false);
 						}
 					}
 					break;
@@ -1328,7 +1411,7 @@ void ServerManager::runLoop()
 							tBitStream.Write(tSender);
 							tBitStream.Write(&tReceiveBit);
 							
-							server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, clientAdd[tTarget-1], false);
+							sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, clientAdd[tTarget-1], false);
 						}
 					}
 					break;
@@ -1422,7 +1505,7 @@ void ServerManager::runLoop()
 						tBitStream.Write(tToken);
 						tBitStream.Write(&tReceiveBit);
 
-						server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+						sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 					}
 					break;
 
@@ -1447,7 +1530,7 @@ void ServerManager::runLoop()
 							tBitStream.Write(true);
 							tBitStream.Write(&tReceiveBit);
 
-							server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 6, clientAdd[tToken-1], false);
+							sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 6, clientAdd[tToken-1], false);
 						}
 						else
 						{
@@ -1458,7 +1541,7 @@ void ServerManager::runLoop()
 							tBitStream.Write(false);
 							tBitStream.Write(&tReceiveBit);
 
-							server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+							sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 
 							//Return packet to player
 							RakNet::BitStream tCopyBit(p->data, p->length, false);
@@ -1472,7 +1555,7 @@ void ServerManager::runLoop()
 							if(tIsStash)tBitStream2.Write(false);
 							tBitStream2.Write(&tCopyBit);
 
-							server->Send(&tBitStream2, MEDIUM_PRIORITY, RELIABLE, 0, p->systemAddress, false);
+							sendEncryptedMsg(&tBitStream2, MEDIUM_PRIORITY, RELIABLE, 0, p->systemAddress, false);
 						}
 					}
 					break;
@@ -1522,7 +1605,7 @@ void ServerManager::runLoop()
 							tBitStream.Write(tDimension);
 						}
 
-						server->Send(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, p->systemAddress, false);
+						sendEncryptedMsg(&tBitStream, LOW_PRIORITY, UNRELIABLE, 0, p->systemAddress, false);
 					}
 					break;
 
@@ -1624,7 +1707,7 @@ void ServerManager::runLoop()
 									StringCompressor::Instance()->EncodeString(tMessage.c_str(), 256, &tBitStream);
 									tBitStream.Write(false);
 								
-									server->Send(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, p->systemAddress, false);
+									sendEncryptedMsg(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, p->systemAddress, false);
 									break;
 								}
 								if(clientAdd[tToken-1]==UNASSIGNED_SYSTEM_ADDRESS || !clientIsMine[tToken-1])break;
@@ -1648,7 +1731,7 @@ void ServerManager::runLoop()
 									tBitStream.Write(true);
 									StringCompressor::Instance()->EncodeString(tPlayerName.c_str(), 16, &tBitStream);
 								
-									server->Send(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, clientAdd[tToken-1], false);
+									sendEncryptedMsg(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, clientAdd[tToken-1], false);
 									break;
 								}
 							}
@@ -1688,7 +1771,7 @@ void ServerManager::runLoop()
 									tBitStream.Write(true);
 								
 									
-									server->Send(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, clientAdd[tToken-1], false);
+									sendEncryptedMsg(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, clientAdd[tToken-1], false);
 									break;
 								}
 							}
@@ -1721,7 +1804,7 @@ void ServerManager::runLoop()
 								tBitStream.Write(tOwner);
 								StringCompressor::Instance()->EncodeString(tItem, 16, &tBitStream);
 								tBitStream.Write(tSlot);
-								server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+								sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 							}
 						}
 						//Save item unequip
@@ -1740,7 +1823,7 @@ void ServerManager::runLoop()
 							tBitStream.Write(tMessage);
 							tBitStream.Write(tOwner);
 							tBitStream.Write(tSlot);
-							server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+							sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 						}
 
 						//no one in particular, broadcast to all except sender
@@ -1758,7 +1841,7 @@ void ServerManager::runLoop()
 								broadcastInMap(clientMap[tSender-1], clientDimension[tSender-1], server, &tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, UNASSIGNED_SYSTEM_ADDRESS);
 							else
 								broadcastInMap(tMapName, tDimension, server, &tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, p->systemAddress);
-							//server->Send(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, p->systemAddress, true);
+							//sendEncryptedMsg(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, p->systemAddress, true);
 						}
 						//target recepient specified, send only to target
 						else
@@ -1773,7 +1856,7 @@ void ServerManager::runLoop()
 								tBitStream.Write(tReadSenderToken?tSender:getOwnerToken(p));
 								tBitStream.Write(&tReceiveBit);
 
-								server->Send(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, clientAdd[tToken-1], false);
+								sendEncryptedMsg(&tBitStream, tPacketPriority, tPacketReliability, tOrderingChannel, clientAdd[tToken-1], false);
 							}
 						}
 					}
@@ -1845,7 +1928,7 @@ void ServerManager::sendNewPlayerProcedure(const OwnerToken &playerToken, const 
 		tBitStream.Write(OwnerToken(SERVER_ID));
 		tBitStream.Write(tHasOtherPlayers);
 
-		server->Send(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 1, clientAdd[playerToken-1], false);
+		sendEncryptedMsg(&tBitStream, MEDIUM_PRIORITY, RELIABLE, 1, clientAdd[playerToken-1], false);
 		if(showMapChange)printf("Sent direct %s data to player %i.\n",mapName.c_str(),playerToken);
 	}
 	if(tHasOtherPlayers)
@@ -1880,7 +1963,7 @@ void ServerManager::sendNewPlayerProcedure(const OwnerToken &playerToken, const 
 		tBitStream.Write(playerToken);
 		if(tLowestPing.second!=UNASSIGNED_SYSTEM_ADDRESS)
 		{
-			server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, tLowestPing.second, false);
+			sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, tLowestPing.second, false);
 			if(showMapChange)printf("Requested a player to send %s data to player %i.\n",mapName.c_str(),playerToken);
 		}
 		else sendNextServer(&tBitStream, HIGH_PRIORITY, RELIABLE, 1);*/
@@ -1926,7 +2009,7 @@ void ServerManager::sendAllServers(RakNet::BitStream *bitStream, const PacketPri
 	{
 		if(serverAdd[i]!=UNASSIGNED_SYSTEM_ADDRESS && serverAdd[i]!=exceptionAddress && serverConnected[i])
 		{
-			server->Send(bitStream, priority, reliability, orderingChannel, serverAdd[i], false);
+			sendEncryptedMsg(bitStream, priority, reliability, orderingChannel, serverAdd[i], false);
 		}
 	}
 }
@@ -1936,7 +2019,7 @@ void ServerManager::sendNextServer(RakNet::BitStream *bitStream, const PacketPri
 	{
 		if(serverAdd[i]!=UNASSIGNED_SYSTEM_ADDRESS && serverConnected[i])
 		{
-			server->Send(bitStream, priority, reliability, orderingChannel, serverAdd[i], false);
+			sendEncryptedMsg(bitStream, priority, reliability, orderingChannel, serverAdd[i], false);
 			return;
 		}
 	}
@@ -1944,7 +2027,7 @@ void ServerManager::sendNextServer(RakNet::BitStream *bitStream, const PacketPri
 	{
 		if(serverAdd[i]!=UNASSIGNED_SYSTEM_ADDRESS && serverConnected[i])
 		{
-			server->Send(bitStream, priority, reliability, orderingChannel, serverAdd[i], false);
+			sendEncryptedMsg(bitStream, priority, reliability, orderingChannel, serverAdd[i], false);
 			return;
 		}
 	}
@@ -2286,7 +2369,7 @@ void ServerManager::sendTokenDisconnected(const SystemAddress &add)
 	tBitStream.Write(false);
 	tBitStream.Write(SystemAddress(add));
 
-	server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+	sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 }
 void ServerManager::sendTokenDisconnected(const OwnerToken &tToken)
 {
@@ -2300,7 +2383,7 @@ void ServerManager::sendTokenDisconnected(const OwnerToken &tToken)
 		tBitStream.Write(true);
 		tBitStream.Write(OwnerToken(tToken));
 
-		server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
+		sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 0, mainServerAdd, false);
 	}
 }
 void ServerManager::sendDisconnectProcedureOfAllTokensConnectedTo(const SystemAddress &add)
@@ -2328,7 +2411,7 @@ void ServerManager::bootPlayer(const char *tName)
 			RakNet::BitStream tBitStream;
 			tBitStream.Write(MessageID(ID_FORCELOGOUT));
 			StringCompressor::Instance()->EncodeString(tName, 16, &tBitStream);
-			server->Send(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, clientAdd[tCurrentToken-1], false);
+			sendEncryptedMsg(&tBitStream, HIGH_PRIORITY, RELIABLE, 1, clientAdd[tCurrentToken-1], false);
 		}
 		clientIsKicked[tCurrentToken-1] = true;
 	}
