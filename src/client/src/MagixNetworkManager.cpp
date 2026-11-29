@@ -37,6 +37,14 @@ MagixNetworkManager::MagixNetworkManager()
 	lastFlags = 0;
 	lastPrimaryFlags = 0;
 	lastSecondaryFlags = 0;
+
+	// Initialize cryptography
+	psa_status_t status = psa_crypto_init();
+
+	if (status != PSA_SUCCESS)
+	{
+		throw std::exception();
+	}
 }
 MagixNetworkManager::~MagixNetworkManager()
 {
@@ -124,6 +132,7 @@ void MagixNetworkManager::disconnect()
 	playerList.clear();
 	playerListUpdated = true;
 	sentPlayerUpdate = false;
+	session.clear();
 	reset();
 }
 void MagixNetworkManager::reset()
@@ -180,13 +189,27 @@ void MagixNetworkManager::update(const FrameEvent evt)
 		switch (getPacketIdentifier(packet))
 		{
 		case ID_CONNECTION_REQUEST_ACCEPTED:
+			// Start handshake
+			std::cout << "Sending handshake packet..." << std::endl;
+			SendClientHello(mPeer, packet->systemAddress, session);
+			break;
+
+		case ID_CRYPTO_SERVER_HELLO:
+			// Complete handshake
+			std::cout << "Processing handshake packet..." << std::endl;
+			HandleServerHello(packet, session);
+
+			// We're now connected
 			if (isMainServerConnection)
+			{
 				networkMessage = NetworkMessage(NETWORK_CONNECTED);
+			}
 			else
 			{
 				mChatManager->message("Connected.");
 				sendPlayerTokenRequest();
 			}
+
 			break;
 		case ID_TOKENCONNECTED:
 			processPlayerToken(packet);
