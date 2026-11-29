@@ -117,6 +117,7 @@
     <ClCompile Include="src\client\src\MagixLiving.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="common\src\Cryptography.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\client\res\Resource.h" />

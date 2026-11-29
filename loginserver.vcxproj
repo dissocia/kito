@@ -101,6 +101,7 @@ xcopy  "$(SolutionDir)static\server\*" "$(SolutionDir)build\server\" /e /i /h /q
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="common\src\Cryptography.cpp" />
     <ClCompile Include="src\server\LoginServer\LoginServer.cpp" />
   </ItemGroup>
   <ItemGroup>

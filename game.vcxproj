@@ -201,6 +201,7 @@ copy "$(SolutionDir)static\client\*.cfg" "$(SolutionDir)build\client\"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="common\src\Cryptography.cpp" />
     <ClCompile Include="src\client\src\MagixLiving.cpp" />
     <ClCompile Include="src\client\include\MagixConst.h" />
     <ClCompile Include="src\client\src\DebugTrace.cpp" />
