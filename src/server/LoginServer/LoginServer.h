@@ -13,6 +13,7 @@
 #include <assert.h>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <stdlib.h>
 #include <sstream>
 #ifdef _WIN32
@@ -25,6 +26,7 @@
 #include <fstream>
 #include <time.h>
 #include "MagixNetworkDefines.h"
+#include "Cryptography.h"
 #include "psa/crypto.h"
 
 using namespace RakNet;
@@ -91,6 +93,7 @@ protected:
 	bool serverFull[MAX_SERVERS];
 	PlayerToken playerToken[MAX_CLIENTS];
 	vector<pair<string, SystemAddress> > loginSession;
+	map<RakNetGUID, CryptoSession> sessions;
 	//vector<const pair<string,SystemAddress> > loginSession;
 	float dayTime;
 	float weatherTime;
